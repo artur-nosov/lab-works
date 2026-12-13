@@ -1,7 +1,6 @@
 """Pure functional core for bank transaction analysis (Variant 8)."""
 
-from collections.abc import Callable, Iterable, Mapping
-from typing import TypedDict, TypeVar
+from typing import Callable, Iterable, Mapping, TypedDict, TypeVar
 
 A = TypeVar("A")
 B = TypeVar("B")
@@ -49,9 +48,30 @@ def compose(f: Callable[[B], C], g: Callable[[A], B]) -> Callable[[A], C]:
     return lambda x: f(g(x))
 
 
+def make_multiplier(k: int) -> Callable[[int], int]:
+    """Return a multiplier function that multiplies an integer by k."""
+    return lambda x: x * k
+
+
 def is_successful(tx: Transaction) -> bool:
     """Return True when the transaction completed successfully."""
-    return tx["status"] == "success"
+    return tx["status"].strip().lower() == "success"
+
+
+def filter_successful_transactions(
+    transactions: Iterable[Transaction],
+) -> list[Transaction]:
+    """Return a new list containing only successful transactions."""
+    return list(filter(is_successful, transactions))
+
+
+def filter_by_type(
+    transactions: Iterable[Transaction],
+    tx_type: str,
+) -> list[Transaction]:
+    """Return a new list of transactions matching the given normalized tx_type."""
+    normalized = tx_type.strip().lower()
+    return [tx for tx in transactions if tx["tx_type"].strip().lower() == normalized]
 
 
 def convert_amount(tx: Transaction, convert_rate: RateFn) -> float:
@@ -87,14 +107,42 @@ def with_processed_fields(
     )
 
 
+def _get_net_amount(tx: ProcessedTransaction) -> float:
+    return tx["net_amount"]
+
+
+def extract_net_amounts(transactions: Iterable[ProcessedTransaction]) -> list[float]:
+    """Return a new list of net amounts without mutating input records."""
+    return list(map(_get_net_amount, transactions))
+
+
+def summarize_by_type(
+    transactions: Iterable[ProcessedTransaction],
+) -> dict[str, float]:
+    """Aggregate total net_amount per normalized tx_type into a new dictionary."""
+    items = list(transactions)
+    tx_types = sorted({tx["tx_type"].strip().lower() for tx in items})
+    return {
+        kind: sum(
+            tx["net_amount"] for tx in items if tx["tx_type"].strip().lower() == kind
+        )
+        for kind in tx_types
+    }
+
+
 def make_rate_converter(rates: Mapping[str, float]) -> RateFn:
     """Create a currency converter closure from an immutable snapshot of rates."""
-    snapshot = dict(rates)
+    snapshot: dict[str, float] = {}
+    for code, rate in rates.items():
+        if rate <= 0:
+            raise ValueError(f"Exchange rate must be positive for {code}: {rate}")
+        snapshot[code.strip().upper()] = rate
 
     def convert(amount: float, currency: str) -> float:
-        if currency not in snapshot:
+        normalized = currency.strip().upper()
+        if normalized not in snapshot:
             raise ValueError(f"Unsupported currency: {currency}")
-        return amount * snapshot[currency]
+        return amount * snapshot[normalized]
 
     return convert
 
@@ -129,11 +177,8 @@ def make_transaction_processor(
         )
 
     def process(transactions: Iterable[Transaction]) -> TransactionReport:
-        converted_pairs = (
-            (tx, convert_amount(tx, convert_rate))
-            for tx in transactions
-            if is_successful(tx)
-        )
+        successful = filter_successful_transactions(transactions)
+        converted_pairs = ((tx, convert_amount(tx, convert_rate)) for tx in successful)
         processed = [
             _enrich(tx, converted)
             for tx, converted in converted_pairs

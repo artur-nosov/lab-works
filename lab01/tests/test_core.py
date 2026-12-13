@@ -1,17 +1,23 @@
-"""Unit tests for the pure functional core (Variant 8)."""
+"""Unit tests for the pure functional core and I/O shell (Variant 8)."""
 
-from collections.abc import Callable
 from copy import deepcopy
+from typing import Callable
 
 import pytest
 
+from app import get_default_rates, get_sample_transactions, render_report, run
 from core import (
     Transaction,
     compose,
+    extract_net_amounts,
+    filter_by_type,
+    filter_successful_transactions,
+    make_multiplier,
     make_rate_converter,
     make_transaction_processor,
     process_transactions_pure,
     stamp_report,
+    summarize_by_type,
 )
 
 
@@ -115,9 +121,7 @@ def test_no_mutation(sample_transactions: list[Transaction]) -> None:
     assert converter(10.0, "USD") == pytest.approx(400.0)
 
 
-def test_callable_policies_calculation(
-    sample_transactions: list[Transaction],
-) -> None:
+def test_callable_policies(sample_transactions: list[Transaction]) -> None:
     """Custom Callable policies compute converted amounts, fees, and totals."""
     rate_table = {"UAH": 1.0, "USD": 40.0, "EUR": 45.0}
 
@@ -152,6 +156,22 @@ def test_callable_policies_calculation(
     assert report["transactions"][0]["target_currency"] == "UAH"
 
 
+def test_core_has_no_io(
+    sample_transactions: list[Transaction],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Pure core functions produce zero stdout/stderr output."""
+    process_transactions_pure(
+        sample_transactions,
+        rates={"UAH": 1.0, "USD": 40.0, "EUR": 45.0},
+        fee_rate=0.02,
+        min_amount=1000.0,
+    )
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
+
+
 def test_swapping_policies(sample_transactions: list[Transaction]) -> None:
     """Swapping Callable policies alters filtering and fee calculations."""
     converter = make_rate_converter({"UAH": 1.0, "USD": 40.0, "EUR": 45.0})
@@ -180,6 +200,9 @@ def test_filters_only_successful_transactions(
     sample_transactions: list[Transaction],
 ) -> None:
     """Transactions with failed, pending, or cancelled status are excluded."""
+    successful = filter_successful_transactions(sample_transactions)
+    assert [tx["id"] for tx in successful] == [1, 2, 4]
+
     processor = make_transaction_processor(
         convert_rate=make_rate_converter({"UAH": 1.0, "USD": 40.0, "EUR": 45.0}),
         calculate_fee=lambda amount: 0.0,
@@ -189,6 +212,31 @@ def test_filters_only_successful_transactions(
 
     assert [tx["id"] for tx in report["transactions"]] == [1, 2, 4]
     assert all(tx["status"] == "success" for tx in report["transactions"])
+
+
+def test_filter_and_summarize_by_type_and_extract_net(
+    sample_transactions: list[Transaction],
+) -> None:
+    """Domain helpers filter by type, summarize net by type, and extract net list."""
+    payments = filter_by_type(sample_transactions, " Payment ")
+    assert [tx["id"] for tx in payments] == [1, 5]
+
+    report = process_transactions_pure(
+        sample_transactions,
+        rates={"UAH": 1.0, "USD": 40.0, "EUR": 45.0},
+        fee_rate=0.02,
+        min_amount=0.0,
+    )
+    assert extract_net_amounts(report["transactions"]) == pytest.approx(
+        [3920.0, 490.0, 2205.0]
+    )
+    assert summarize_by_type(report["transactions"]) == pytest.approx(
+        {
+            "deposit": 2205.0,
+            "payment": 3920.0,
+            "transfer": 490.0,
+        }
+    )
 
 
 def test_compose_functions() -> None:
@@ -209,6 +257,14 @@ def test_compose_functions() -> None:
     assert combined_fee(1234.56) == pytest.approx(39.69)
 
 
+def test_make_multiplier() -> None:
+    """make_multiplier builds pure integer multiplier closures."""
+    triple = make_multiplier(3)
+    times_ten = make_multiplier(10)
+    assert triple(7) == 21
+    assert times_ten(7) == 70
+
+
 def test_stamp_report_injected_clock(sample_transactions: list[Transaction]) -> None:
     """stamp_report uses the injected clock Callable without real clock I/O."""
     report = process_transactions_pure(
@@ -222,8 +278,30 @@ def test_stamp_report_injected_clock(sample_transactions: list[Transaction]) -> 
     assert ts == pytest.approx(1700000000.5)
 
 
-def test_empty_transactions_and_unknown_currency() -> None:
-    """Empty input produces zero totals; unknown currency raises ValueError."""
+def test_render_report_and_run_io(capsys: pytest.CaptureFixture[str]) -> None:
+    """I/O shell formats and prints report without modifying core behavior."""
+    sample = get_sample_transactions()
+    rates = get_default_rates()
+    run(sample, rates=rates)
+    output = capsys.readouterr().out
+    assert "Bank Transaction Report" in output
+    assert "Processed count: 3" in output
+    assert "Net by type:" in output
+    assert "payment:" in output
+    assert "deposit:" in output
+
+    empty_report = process_transactions_pure(
+        [],
+        rates=rates,
+        fee_rate=0.02,
+        min_amount=0.0,
+    )
+    rendered = render_report(empty_report)
+    assert "Processed count: 0" in rendered
+
+
+def test_empty_transactions_and_validation() -> None:
+    """Empty input produces zero totals; invalid currency or rate raises ValueError."""
     rates = {"UAH": 1.0, "USD": 40.0}
     empty_report = process_transactions_pure(
         [],
@@ -255,3 +333,6 @@ def test_empty_transactions_and_unknown_currency() -> None:
             fee_rate=0.02,
             min_amount=0.0,
         )
+
+    with pytest.raises(ValueError, match="Exchange rate must be positive"):
+        make_rate_converter({"UAH": 1.0, "USD": 0.0})
