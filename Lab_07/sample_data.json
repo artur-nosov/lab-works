@@ -1,0 +1,44 @@
+[
+  {
+    "title": "  obiimy ",
+    "artist": "okean elzy",
+    "genre": "Rock",
+    "duration": 227.0,
+    "plays": 18500
+  },
+  {
+    "title": "stefania",
+    "artist": "kalush orchestra",
+    "genre": "Hip-Hop",
+    "duration": 179.0,
+    "plays": 24000
+  },
+  {
+    "title": "zhuravli",
+    "artist": "the hardkiss",
+    "genre": "rock",
+    "duration": 215.0,
+    "plays": 16200
+  },
+  {
+    "title": "  bez boiu ",
+    "artist": "okean elzy",
+    "genre": "ROCK",
+    "duration": 258.0,
+    "plays": 19100
+  },
+  {
+    "title": "shum",
+    "artist": "go_a",
+    "genre": "Electronic",
+    "duration": 173.0,
+    "plays": 21000
+  },
+  {
+    "title": "alpha",
+    "artist": "the hardkiss",
+    "genre": "rock",
+    "duration": 210.0,
+    "plays": 18500
+  }
+]
